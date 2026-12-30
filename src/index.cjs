@@ -20,6 +20,9 @@ const defaultOptions = {
 
 const flatten = (arr, initialVal) => [...arr, ...initialVal];
 
+const childElements = (node, name) =>
+	node?.elements?.filter((element) => element.type === "element" && element.name === name) ?? [];
+
 class PurgeSvg {
 	constructor(options) {
 		if (typeof options === "string" || typeof options === "undefined") {
@@ -142,46 +145,51 @@ class PurgeSvg {
 				...(this.options.whitelist[svgObj.filename] || []),
 				...(this.options.whitelist["*"] || []),
 			]);
-			const svg = xml2js(fs.readFileSync(svgObj.in, "utf8"), { compact: true });
-			let symbols = svg.svg.symbol;
-			if (typeof symbols === "undefined") {
-				symbols = svg.svg.defs.symbol;
+			// The compact representation groups siblings with the same name,
+			// which can change the order in which SVG shapes are painted.
+			const document = xml2js(fs.readFileSync(svgObj.in, "utf8"), { compact: false });
+			const [root] = childElements(document, "svg");
+			let symbols = childElements(root, "symbol");
+			if (!symbols.length) {
+				const [defs] = childElements(root, "defs");
+				symbols = childElements(defs, "symbol");
 			}
-			if (typeof symbols === "undefined") {
+			if (!symbols.length) {
 				return;
-			}
-			if (!Array.isArray(symbols)) {
-				symbols = [symbols];
 			}
 			if (!Array.isArray(outSvgs[svgObj.out])) {
 				outSvgs[svgObj.out] = [];
 			}
 
-			outSvgs[svgObj.out].push(...symbols.filter((s) => ids.has(s._attributes.id)));
+			outSvgs[svgObj.out].push(...symbols.filter((s) => ids.has(s.attributes?.id)));
 		});
 
 		for (const filename in outSvgs) {
 			const svg = {
-				_declaration: {
-					_attributes: {
+				declaration: {
+					attributes: {
 						version: "1.0",
 						encoding: "UTF-8",
 					},
 				},
-				svg: {
-					_attributes: {
-						xmlns: "http://www.w3.org/2000/svg",
-						style: "display: none;",
+				elements: [
+					{
+						type: "element",
+						name: "svg",
+						attributes: {
+							xmlns: "http://www.w3.org/2000/svg",
+							style: "display: none;",
+						},
+						elements: outSvgs[filename],
 					},
-					symbol: outSvgs[filename],
-				},
+				],
 			};
 
 			if (!fs.existsSync(path.dirname(filename))) {
 				fs.mkdirSync(path.dirname(filename));
 			}
 
-			fs.writeFileSync(filename, js2xml(svg, { compact: true, spaces: 2 }));
+			fs.writeFileSync(filename, js2xml(svg, { compact: false, spaces: 2 }));
 		}
 	}
 }
