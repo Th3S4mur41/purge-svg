@@ -1,6 +1,8 @@
 /* eslint no-new: "off" */
 const appRoot = require("app-root-path");
 const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { xml2js } = require("xml-js");
 
 const PurgeSvg = require("./../src");
@@ -198,4 +200,35 @@ describe("purge and merge", () => {
 		expect(fileContent.includes("right-arrow")).toBeFalsy();
 		expect(fileContent.includes("close")).toBeTruthy();
 	});
+});
+
+it("preserves the paint order inside a retained symbol", () => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "purge-svg-"));
+	const sprite = path.join(folder, "icons.svg");
+	const content = path.join(folder, "index.html");
+	const out = path.join(folder, "purged.svg");
+
+	try {
+		fs.writeFileSync(content, '<svg><use xlink:href="icons.svg#ordered"></use></svg>');
+		fs.writeFileSync(
+			sprite,
+			`<svg xmlns="http://www.w3.org/2000/svg">
+				<symbol id="ordered" viewBox="0 0 24 24">
+					<rect id="background" width="24" height="24" fill="red"/>
+					<circle id="middle" cx="12" cy="12" r="8" fill="blue"/>
+					<rect id="foreground" x="8" y="8" width="8" height="8" fill="gold"/>
+				</symbol>
+				<symbol id="unused"/>
+			</svg>`,
+		);
+
+		new PurgeSvg({ content, svgs: [{ in: sprite, out }] }).purge();
+
+		const output = xml2js(fs.readFileSync(out, "utf8"), { compact: false });
+		const [symbol] = output.elements[0].elements;
+		expect(output.elements[0].elements.map((element) => element.attributes.id)).toEqual(["ordered"]);
+		expect(symbol.elements.map((element) => element.attributes.id)).toEqual(["background", "middle", "foreground"]);
+	} finally {
+		fs.rmSync(folder, { recursive: true, force: true });
+	}
 });
